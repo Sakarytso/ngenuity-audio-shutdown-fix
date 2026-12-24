@@ -1,41 +1,41 @@
-# NGENUITY 3.2.0 — 8-channel audio and shutdown fix
+# HyperX NGENUITY audio and shutdown fixes
 
 [简体中文](README.zh-CN.md)
 
-An unofficial patch for a specific Windows x64 build of HyperX NGENUITY 3.2.0, tested with the Cloud III Wireless.
+Unofficial patches for specific Windows x64 builds of HyperX NGENUITY. Check your NGENUITY version before downloading.
 
-## What happened
+| NGENUITY | What the patch addresses | Download |
+| --- | --- | --- |
+| **3.3.1** | Intermittent audio-engine errors during shutdown | [v1.1.0-rc.1](https://github.com/Sakarytso/ngenuity-audio-shutdown-fix/releases/tag/v1.1.0-rc.1) · [Pre-release ZIP](https://github.com/Sakarytso/ngenuity-audio-shutdown-fix/releases/download/v1.1.0-rc.1/NGENUITY-Quick-Install-v1.1.0-rc.1.zip) |
+| **3.2.0** | 8-channel silence on the Cloud III Wireless and shutdown errors | [v1.0.0](https://github.com/Sakarytso/ngenuity-audio-shutdown-fix/releases/tag/v1.0.0) · [Stable ZIP](https://github.com/Sakarytso/ngenuity-audio-shutdown-fix/releases/download/v1.0.0/NGENUITY-3.2.0-Quick-Install.zip) |
 
-- **8-channel audio stopped.** Apps using NGENUITY's virtual output went silent while direct headset output still worked. The log showed the headset was detected, but `SetOutputDeviceName` and `SetChatOutputDeviceName` returned `-8`. Restarting NGENUITY restored playback. [Original troubleshooting video](https://www.bilibili.com/video/BV1NzK56vERo/)
-- **Repeated shutdown popups.** On one shutdown, Windows recorded 16 `0xc0000142` errors for `hxn-srv-audio-engine.exe`. The NGENUITY log showed the app relaunching the audio engine after it began shutting down. [Microsoft NTSTATUS reference](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-erref/596a1078-e883-4972-9bbc-49e60bebca55)
+## What happens during shutdown
 
-## What the patch changes
+On the affected Windows 11 PC, NGENUITY 3.3.1 tried to restart `hxn-srv-audio-engine.exe` after shutdown began in all seven logged exits. Windows recorded `0xc0000142` popups during four of them. The code means a DLL failed to initialize. [Microsoft NTSTATUS reference](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-erref/596a1078-e883-4972-9bbc-49e60bebca55)
 
-- **Output binding.** The app retries the same headset up to three times per main or chat output after a `-8` reply. It schedules the attempts **0.3, 1, and 2 seconds** after successive failures. A successful reply clears the retry. The audio engine's response time also affects recovery.
-- **Shutdown.** The main window lets a system exit proceed when no firmware update is running. Once app exit begins, cleanup starts once, already closed IPC connections are handled, and the app stops launching helper processes. [Windows shutdown messages](https://learn.microsoft.com/en-us/windows/win32/shutdown/wm-queryendsession)
+The patch runs cleanup once on confirmed exit and blocks helper restarts, including queued callbacks. Closing the window normally still minimizes it to the tray. An active firmware update can still block exit.
 
-The patch replaces the managed `NGENUITY.dll` with a locally built unsigned DLL and saves the HP-signed original for rollback.
+**On 3.2.0**, the 8-channel output could go silent while direct headset playback still worked. The patch retries main or chat output binding when the audio engine reports `-8` for the Cloud III Wireless. It waits **0.3, 1, then 2 seconds** after successive failures and stops retrying on success. The 3.3.1 patch keeps HP’s audio routing. [Original troubleshooting video](https://www.bilibili.com/video/BV1NzK56vERo/)
 
 ## Validation and limits
 
-- **Follow-up on the affected Windows 11 PC.** A full Windows shutdown completed without the audio-engine error popup. When the 8-channel dropout recurred in normal use, playback recovered automatically.
-- On Windows 11, IL verification passed. Tests with simulated `-8` replies measured about 307, 1000, and 2000 ms between each failure and its retry. They also covered cancellation and the retry limit.
-- In an app-only test, a simulated Windows exit notification closed NGENUITY and its helpers. No helper relaunches or Windows popups were recorded during that test.
-- After reopening the patched app, the main and chat outputs bound successfully. A test tone registered on the meters for both the 8-channel virtual output and the physical headset.
-- A separately observed native engine crash with `0xc0000374` is outside the scope of this patch.
+- **3.3.1 · A full Windows shutdown with the patch is pending.** On a test copy, only one of 48 concurrent requests could start cleanup. Three launchers drained 40 queued notifications each without restarting. The installer passed repeat installation, restore, and rollback after a simulated startup failure. The patched methods passed IL verification. A full scan produced the same diagnostics as the original.
+- **3.2.0 · Verified on the affected PC.** Windows shut down without the popup, and 8-channel audio recovered automatically when the dropout recurred. A separate native-engine crash with `0xc0000374` is outside the scope of these fixes.
 
 ## Method 1 — Quick install
 
-1. [Download the v1.0.0 installer (ZIP)](https://github.com/Sakarytso/ngenuity-audio-shutdown-fix/releases/download/v1.0.0/NGENUITY-3.2.0-Quick-Install.zip) and choose **Extract All**.
-2. In the extracted folder, double-click **`Install-Patch.cmd`** and wait for **Patch installed**.
+1. Finish any firmware update. Download the ZIP for your version from the table above and choose **Extract All**.
+2. Open the extracted folder, double-click **`Install-Patch.cmd`**, and wait for **Patch installed**.
 
-Finish any firmware update first. The installer checks the exact build and restarts NGENUITY, briefly interrupting playback. It needs internet access to download verified build tools. If the installer cannot reuse a matching PowerShell installation, it downloads the portable version (about 110 MB).
+The installer downloads and checks Mono.Cecil. It also downloads portable PowerShell 7.6.9 (about 110 MB) if it cannot reuse a matching installation. It verifies your build and generates an unsigned `NGENUITY.dll` locally. It backs up the HP-signed original before replacing it. Restarting NGENUITY can briefly interrupt playback. If 3.3.1 was closed, the patch takes effect at the next launch.
 
-If PowerShell blocks scripts extracted from the download, review the ZIP and its contents. If you trust the download and the ZIP's **Properties** shows **Unblock**, select it and extract the ZIP again. [Microsoft download guidance](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.utility/unblock-file)
+**To restore the HP original**, double-click **`Restore-HP-original.cmd`** in the extracted folder. The backup is stored one level above `current`, with the NGENUITY version in its filename. An NGENUITY update may replace the patch.
+
+If Windows blocks the scripts, review the download first. If you trust it and the ZIP’s **Properties** show **Unblock**, select it and extract the ZIP again. [Microsoft download guidance](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.utility/unblock-file)
 
 ## Method 2 — Build from source
 
-Use PowerShell 7.6.9, [Mono.Cecil 0.11.6](https://www.nuget.org/packages/Mono.Cecil/0.11.6), and an original NGENUITY installation that matches the SHA-256 checks in [the builder](BuildPatch.cs) and [the installer](Switch-Version.ps1). Run these commands from the repository folder after any firmware update has finished.
+Use PowerShell 7.6.9 and an original installation matching the [builder](BuildPatch.cs) and [installer](Switch-Version.ps1) hashes. From the repository root, run the following commands to verify [Mono.Cecil 0.11.6](https://www.nuget.org/packages/Mono.Cecil/0.11.6), build the patch, run the [3.3.1 shutdown tests](tests/VerifyShutdown.cs) when applicable, and install it.
 
 ```powershell
 $ErrorActionPreference = 'Stop'
@@ -49,14 +49,18 @@ if ((Get-FileHash -LiteralPath $package -Algorithm SHA256).Hash -ne 'D2A23832AAA
 }
 $cecil = Join-Path $work 'cecil'
 Expand-Archive -LiteralPath $package -DestinationPath $cecil -Force
-$candidate = Join-Path $work 'NGENUITY.patched.dll'
+$candidate = Join-Path $work ('NGENUITY.' + [guid]::NewGuid().ToString('N') + '.dll')
 .\Build.ps1 -OriginalDirectory $install -CecilDirectory (Join-Path $cecil 'lib\netstandard2.0') -Destination $candidate
+$status = .\Switch-Version.ps1 -Mode Status -InstallDirectory $install
+if ((Get-FileHash -LiteralPath $candidate).Hash -ne $status.PatchHash) {
+    throw 'Unexpected patch hash.'
+}
+if ($status.Version -eq '3.3.1') {
+    Add-Type -Path .\tests\VerifyShutdown.cs
+    [VerifyShutdown331]::Run($candidate, $install)
+}
 .\Switch-Version.ps1 -Mode Apply -InstallDirectory $install -CandidatePath $candidate
 .\Switch-Version.ps1 -Mode Status -InstallDirectory $install
 ```
 
-After installation, `Patched` and `BackupValid` should both be true. If the installer cannot verify patched startup, it attempts to restore the original.
-
-## Rollback
-
-Double-click `Restore-HP-original.cmd` for the default installation path. For a custom path, set `$install` to that path and run `.\Switch-Version.ps1 -Mode Restore -InstallDirectory $install`. The signed backup is named `NGENUITY.3.2.0.HP-original.dll` and is stored one folder above `current`. A vendor update may replace the patch.
+Check that `Patched` and `BackupValid` are both `True`. For a custom installation, set `$install` to your `current` directory and use `.\Switch-Version.ps1 -Mode Restore -InstallDirectory $install` to roll back.
