@@ -24,16 +24,19 @@ try {
     }
     $install = (Resolve-Path -LiteralPath $InstallDirectory).Path
     $status = & $switch -Mode Status -InstallDirectory $install
+    if (!$status.Version) { throw '此构建不受支持 / Unsupported build. Check the NGENUITY version and file hashes.' }
+    Write-Host "已识别版本 / Detected NGENUITY $($status.Version)"
     if ($status.Patched -and -not $VerifyOnly) {
-        Write-Host '新版补丁已经安装 / This patch is already installed.'
+        if (!$status.BackupValid) { throw '补丁已安装，HP 备份校验失败 / Patch installed, but the HP backup is invalid.' }
+        Write-Host '补丁已经安装 / This patch is already installed.'
         return
     }
     if ($status.Original) {
         $original = Join-Path $install 'NGENUITY.dll'
     } elseif (($status.PreviousPatch -or $status.Patched) -and $status.BackupValid) {
-        $original = Join-Path (Split-Path -Parent $install) 'NGENUITY.3.2.0.HP-original.dll'
+        $original = $status.BackupPath
     } else {
-        throw '仅支持文件指纹匹配的 NGENUITY 3.2.0 / This NGENUITY build is unsupported.'
+        throw '缺少匹配的 HP 原件 / The matching original HP DLL is unavailable.'
     }
 
     [void](New-Item -ItemType Directory -Path $runDir)
@@ -65,16 +68,15 @@ try {
     $candidate = Join-Path $runDir 'NGENUITY.patched.dll'
     & $pwsh -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File (Join-Path $PSScriptRoot 'Build.ps1') -OriginalDirectory $install -OriginalAssembly $original -CecilDirectory (Join-Path $cecil 'lib\netstandard2.0') -Destination $candidate
     if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $candidate) -or
-        (Get-FileHash -LiteralPath $candidate -Algorithm SHA256).Hash -ne '62987D4345083218F93236143BE5618C81271D54440E5A0CF2E98BAC8F405B9B') {
+        (Get-FileHash -LiteralPath $candidate -Algorithm SHA256).Hash -ne $status.PatchHash) {
         throw '生成的补丁校验失败 / The generated patch did not match the tested build.'
     }
     if ($VerifyOnly) {
         Write-Host '补丁校验通过 / Local build verified.'
         return
     }
-    Write-Host '正在替换文件并重开 NGENUITY / Applying the patch and restarting NGENUITY…'
+    Write-Host '正在安装补丁 / Applying the patch…'
     & $switch -Mode Apply -InstallDirectory $install -CandidatePath $candidate
-    Write-Host '安装完成 / Patch installed.' -ForegroundColor Green
 } catch {
     Write-Host '安装未完成 / Installation did not complete.' -ForegroundColor Red
     Write-Host $_.Exception.Message
