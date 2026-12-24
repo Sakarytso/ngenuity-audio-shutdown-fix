@@ -1,41 +1,41 @@
-# NGENUITY 3.2.0 8 声道失声与关机报错修复
+# HyperX NGENUITY 音频与关机报错修复
 
 [English](README.md)
 
-这是针对 Windows x64 版 HyperX NGENUITY 3.2.0 特定构建的非官方补丁，已在飓风 3 无线（Cloud III Wireless）上测试。
+这是适用于 Windows x64 版 HyperX NGENUITY 特定构建的非官方补丁。请先确认软件版本，再选择对应的安装包。
 
-## 故障现象
+| NGENUITY 版本 | 适用问题 | 下载 |
+| --- | --- | --- |
+| **3.3.1** | 关机时偶尔弹出音频引擎错误 | [v1.1.0-rc.1](https://github.com/Sakarytso/ngenuity-audio-shutdown-fix/releases/tag/v1.1.0-rc.1) · [预发布版 ZIP](https://github.com/Sakarytso/ngenuity-audio-shutdown-fix/releases/download/v1.1.0-rc.1/NGENUITY-Quick-Install-v1.1.0-rc.1.zip) |
+| **3.2.0** | 飓风 3 无线耳机 8 声道失声、关机报错 | [v1.0.0](https://github.com/Sakarytso/ngenuity-audio-shutdown-fix/releases/tag/v1.0.0) · [稳定版 ZIP](https://github.com/Sakarytso/ngenuity-audio-shutdown-fix/releases/download/v1.0.0/NGENUITY-3.2.0-Quick-Install.zip) |
 
-- **8 声道失声。** 使用 NGENUITY 虚拟输出的应用没声，切到耳机直连仍能播放。日志显示软件已识别耳机，但主输出和聊天输出的绑定都返回了 `-8`。重启 NGENUITY 后声音恢复。[原排查视频](https://www.bilibili.com/video/BV1NzK56vERo/)
-- **关机反复弹窗。** 本机有一次关机产生了 16 条 `hxn-srv-audio-engine.exe` 的 `0xc0000142` 错误。NGENUITY 日志显示，软件开始退出后仍在重新启动音频引擎。[微软错误码文档](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-erref/596a1078-e883-4972-9bbc-49e60bebca55)
+## 为什么关机时偶尔报错
 
-## 补丁改动
+在出现故障的 Windows 11 电脑上，NGENUITY 3.3.1 的 7 次退出记录中，每次都能看到退出开始后又启动了音频引擎 `hxn-srv-audio-engine.exe`。其中 4 次，Windows 记录了 `0xc0000142` 弹窗。该错误码表示 DLL 初始化失败。[微软错误码文档](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-erref/596a1078-e883-4972-9bbc-49e60bebca55)
 
-- **输出绑定。** 主输出或聊天输出收到 `-8` 后，对同一副耳机最多重试三次。连续失败时，每次收到错误回复后依次等待 **0.3、1、2 秒**再重试。成功后取消重试，实际恢复时间还取决于音频引擎的响应速度。
-- **关机流程。** 固件未在更新时，主窗口允许系统退出。应用开始退出后只启动一次清理流程，处理已经断开的 IPC 连接，并停止重新启动子进程。[Windows 退出消息文档](https://learn.microsoft.com/en-us/windows/win32/shutdown/wm-queryendsession)
+补丁会在确认退出后执行一次清理，并阻止子进程重启，包括已经排队的重启请求。平时点击关闭按钮仍会收起到系统托盘，固件更新期间仍可阻止退出。
 
-补丁在本机生成未签名的托管模块 `NGENUITY.dll`，替换前会保留 HP 签名原件，供回滚使用。
+**3.2.0 版另含失声修复。** 飓风 3 无线（Cloud III Wireless）使用 8 声道时可能失声，切换到耳机直连仍能播放。主输出或聊天输出绑定返回 `-8` 时，补丁会在每次失败后依次等待 **0.3、1、2 秒**重试，成功即停止。3.3.1 版沿用 HP 的音频输出逻辑。[原排查视频](https://www.bilibili.com/video/BV1NzK56vERo/)
 
 ## 验证与边界
 
-- **在发生故障的 Windows 11 电脑上复测。** 实际整机关机未再出现音频引擎报错弹窗。正常使用中 8 声道失声再次发生时，播放也能自动恢复。
-- 在 Windows 11 上通过了 IL 校验。模拟连续返回 `-8` 时，从失败到重试测得约 307、1000、2000 毫秒。测试也覆盖了取消和重试上限。
-- 单独向 NGENUITY 窗口发送模拟的 Windows 退出通知后，应用和子进程均退出。测试期间没有重新拉起子进程或出现新弹窗。
-- 重开软件后，主输出和聊天输出成功绑定。向 8 声道虚拟设备播放测试音时，虚拟输出和实体耳机的音量表均测到信号。
-- 另有一条原生音频引擎崩溃记录 `0xc0000374`，超出本补丁的修复范围。
+- **3.3.1 · 安装补丁后的整机关机仍待实测。** 在测试副本上，48 个并发退出请求中只有一个能启动清理，音频、灯光、通信三个服务各处理了 40 个排队通知，均未重新启动。重复安装、还原和模拟启动失败后的自动回退均通过测试。改动涉及的方法通过了 IL 校验，完整扫描的诊断结果与原版一致。
+- **3.2.0 · 已在故障电脑上实测。** 实际关机时未再出现弹窗，正常使用中 8 声道再次失声时能自动恢复。另一次音频引擎崩溃（`0xc0000374`）超出补丁的修复范围。
 
 ## 方法 1｜双击安装
 
-1. [下载 v1.0.0 安装包（ZIP）](https://github.com/Sakarytso/ngenuity-audio-shutdown-fix/releases/download/v1.0.0/NGENUITY-3.2.0-Quick-Install.zip)，右键选择 **全部解压缩**。
+1. 请先完成固件更新。从上表下载与软件版本对应的 ZIP，右键选择 **全部解压缩**。
 2. 打开解压后的文件夹，双击 **`Install-Patch.cmd`**，等窗口显示 **安装完成**。
 
-请先完成固件更新。安装器会核对软件的文件指纹，并重开 NGENUITY，声音会短暂中断。首次运行需要联网下载并校验构建工具。如果安装器无法复用匹配的 PowerShell，就会下载约 110 MB 的便携版。
+安装器会联网下载并校验 Mono.Cecil。若电脑上没有可复用的 PowerShell 7.6.9，还会下载约 110 MB 的便携版。安装器会核对版本，在本机生成未签名的 `NGENUITY.dll`，并在替换前备份带 HP 签名的原件。重启 NGENUITY 时声音会短暂停顿。如果安装时 3.3.1 已关闭，补丁会在下次启动时生效。
 
-如果 PowerShell 阻止运行解压后的脚本，请先核对来源和文件内容。确认信任后，如 ZIP 的 **属性** 页中有 **解除锁定**，勾选并重新解压。[微软关于下载文件的说明](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.utility/unblock-file)
+**恢复 HP 原版**时，双击解压目录中的 **`Restore-HP-original.cmd`**。备份位于 `current` 的上一级目录，文件名带有 NGENUITY 版本号。软件更新可能会覆盖补丁。
+
+如果 Windows 阻止脚本运行，请先核对下载来源和文件内容。确认信任后，如 ZIP 的 **属性** 页中有 **解除锁定**，勾选并重新解压。[微软关于下载文件的说明](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.utility/unblock-file)
 
 ## 方法 2｜从源码构建
 
-需要 PowerShell 7.6.9、[Mono.Cecil 0.11.6](https://www.nuget.org/packages/Mono.Cecil/0.11.6)，以及符合[构建脚本](BuildPatch.cs)和[安装脚本](Switch-Version.ps1)中 SHA-256 校验要求的原版 NGENUITY。完成固件更新后，在仓库目录运行以下命令。
+使用 PowerShell 7.6.9，确保原版安装文件符合[构建脚本](BuildPatch.cs)和[安装脚本](Switch-Version.ps1)的校验要求。在仓库根目录执行以下命令，校验 [Mono.Cecil 0.11.6](https://www.nuget.org/packages/Mono.Cecil/0.11.6)、构建并安装补丁。检测到 3.3.1 时还会运行[关机测试](tests/VerifyShutdown.cs)。
 
 ```powershell
 $ErrorActionPreference = 'Stop'
@@ -49,14 +49,18 @@ if ((Get-FileHash -LiteralPath $package -Algorithm SHA256).Hash -ne 'D2A23832AAA
 }
 $cecil = Join-Path $work 'cecil'
 Expand-Archive -LiteralPath $package -DestinationPath $cecil -Force
-$candidate = Join-Path $work 'NGENUITY.patched.dll'
+$candidate = Join-Path $work ('NGENUITY.' + [guid]::NewGuid().ToString('N') + '.dll')
 .\Build.ps1 -OriginalDirectory $install -CecilDirectory (Join-Path $cecil 'lib\netstandard2.0') -Destination $candidate
+$status = .\Switch-Version.ps1 -Mode Status -InstallDirectory $install
+if ((Get-FileHash -LiteralPath $candidate).Hash -ne $status.PatchHash) {
+    throw 'Unexpected patch hash.'
+}
+if ($status.Version -eq '3.3.1') {
+    Add-Type -Path .\tests\VerifyShutdown.cs
+    [VerifyShutdown331]::Run($candidate, $install)
+}
 .\Switch-Version.ps1 -Mode Apply -InstallDirectory $install -CandidatePath $candidate
 .\Switch-Version.ps1 -Mode Status -InstallDirectory $install
 ```
 
-安装后，`Patched` 和 `BackupValid` 应均为 `True`。若无法验证补丁启动，安装器会尝试恢复原件。
-
-## 回滚
-
-使用默认安装路径时，双击 `Restore-HP-original.cmd` 即可。使用自定义路径时，把 `$install` 设为该路径，再运行 `.\Switch-Version.ps1 -Mode Restore -InstallDirectory $install`。签名原件 `NGENUITY.3.2.0.HP-original.dll` 备份在 `current` 的上一级目录。官方更新可能会覆盖补丁。
+安装后，`Patched` 和 `BackupValid` 应均为 `True`。如使用自定义安装目录，请将 `$install` 设为对应的 `current` 文件夹，回滚时运行 `.\Switch-Version.ps1 -Mode Restore -InstallDirectory $install`。
