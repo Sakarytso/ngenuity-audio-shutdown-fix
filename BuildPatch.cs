@@ -12,6 +12,7 @@ using static Mono.Cecil.Cil.OpCodes;
 public static class NgInternalPatch
 {
     public const string OriginalHash = "78048CDFBF5F5A4321425A047F47C267883FCEBC4ADEF791A941E3292FE1F334";
+    private const string Original331 = "1D442E93DA2D696C17793F501EE0AC6554DE7B6AF238782BE039603E767F3FD3";
     private const string Prefix = "NGENUITY.LocalRepair.";
     private static readonly string[] Launchers = {
         "AudioEngineLauncherService", "CommunicationHubLauncherService", "LightEngineLauncherService"
@@ -19,11 +20,18 @@ public static class NgInternalPatch
 
     public static void Build(string original, string common, string donor, string destination)
     {
-        if (Hash(original) != OriginalHash)
-            throw new InvalidDataException("Unsupported NGENUITY.dll: expected the original 3.2.0 build.");
-        const string commonHash = "D4EAE861D1D1F2596CD9B1C41401BE653F60B72094284AA9E724D8E75708C453";
+        var originalHash = Hash(original);
+        if (originalHash != OriginalHash && originalHash != Original331)
+            throw new InvalidDataException("Expected a supported original NGENUITY 3.2.0 or 3.3.1 DLL.");
+        bool patchBinding = originalHash == OriginalHash;
+        var commonHash = patchBinding
+            ? "D4EAE861D1D1F2596CD9B1C41401BE653F60B72094284AA9E724D8E75708C453"
+            : "A7397A7D0AFCA83CEAC42449298CB41D05CE5B14EE7C8C3D751B06C3AAFE97A3";
         if (Hash(common) != commonHash)
             throw new InvalidDataException("NGENUITY.Common.dll does not match the supported build.");
+        var controls = Path.Combine(Path.GetDirectoryName(common), "Avalonia.Controls.dll");
+        if (!patchBinding && Hash(controls) != "4D86ABE76F58B973E1E245F2B39F26D7CA1F1C35CA4F8F39D5211FA13F77BBFB")
+            throw new InvalidDataException("Unsupported window lifetime implementation.");
         if (Path.GetFullPath(original).Equals(Path.GetFullPath(destination), StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException("Build a separate candidate. Never write the input assembly.");
 
@@ -32,15 +40,18 @@ public static class NgInternalPatch
         resolver.AddSearchDirectory(Path.GetDirectoryName(common));
         resolver.AddSearchDirectory(Path.GetDirectoryName(typeof(object).Assembly.Location));
         using var product = ModuleDefinition.ReadModule(original, new ReaderParameters { AssemblyResolver = resolver });
-        using var interfaces = ModuleDefinition.ReadModule(common);
         using var helpers = ModuleDefinition.ReadModule(donor);
-        ImportHelpers(helpers, product);
+        ImportHelpers(helpers, product, patchBinding);
 
         var stopping = Method(product.GetType(Prefix + "SessionExit"), "IsStopping");
         var beginExit = Method(product.GetType(Prefix + "SessionExit"), "BeginExit");
         var declined = Method(product.GetType(Prefix + "SessionExit"), "DeclinedStart");
         var app = product.GetType("HXN.App");
         var request = Method(app, "OnDesktopShutdownRequested");
+        var exit = Method(app, "OnDesktopExit");
+        Require(AsyncBody(request).Body.Instructions.Count(i => IsCall(i, "HXN.App", "StopServices")) == 1 &&
+                AsyncBody(exit).Body.Instructions.Count(i => IsCall(i, "HXN.App", "StopServices")) == 1,
+                "Unexpected shutdown cleanup path.");
         // Avalonia can raise this event before deciding whether the app will exit.
         // Keep the existing cleanup in OnDesktopExit and enter it only once.
         request.Body = new MethodBody(request);
@@ -48,20 +59,25 @@ public static class NgInternalPatch
         foreach (var attribute in request.CustomAttributes.Where(a =>
                      a.AttributeType.Name == "AsyncStateMachineAttribute").ToArray())
             request.CustomAttributes.Remove(attribute);
-        var exit = Method(app, "OnDesktopExit");
         var entry = exit.Body.Instructions[0];
         Before(exit, entry, I(Call, beginExit), I(Brtrue, entry), I(Ret));
         var logger = (MethodReference)AsyncBody(exit).Body.Instructions.First(i =>
             IsCall(i, "Serilog.Log", "Information")).Operand;
         var initialize = Method(app, "Initialize");
-        Before(initialize, initialize.Body.Instructions.Single(i => i.OpCode == Ret),
-            I(Ldstr, "[LocalAudioPatch] NGENUITY 3.2.0 local repair loaded."), I(Call, logger));
+        var marker = patchBinding
+            ? "[LocalAudioPatch] NGENUITY 3.2.0 local repair loaded."
+            : "[LocalShutdownFix] NGENUITY 3.3.1 shutdown guard loaded.";
+        Before(initialize, initialize.Body.Instructions.Single(i => i.OpCode == Ret), I(Ldstr, marker), I(Call, logger));
         PatchWindowClosing(product);
 
         foreach (string name in Launchers)
             PatchLauncher(product.GetType("HXN.Services.Launchers." + name), stopping, declined);
-        PatchDisconnect(product);
-        PatchBinding(product, interfaces, stopping, logger);
+        PatchDisconnect(product, stopping, shutdownOnly: originalHash == Original331);
+        if (patchBinding)
+        {
+            using var interfaces = ModuleDefinition.ReadModule(common);
+            PatchBinding(product, interfaces, stopping, logger);
+        }
         product.Write(destination, new WriterParameters { DeterministicMvid = true });
     }
 
@@ -113,6 +129,10 @@ public static class NgInternalPatch
         Require(release.OpCode == Ldloc_1 &&
                 IsCall(release.Next.Next, "System.Threading.SemaphoreSlim", "Release"),
                 "Unexpected launcher release path.");
+        Require(At(exitState, 0x0080).OpCode == Ldloc_1 && At(exitState, 0x0164).OpCode == Ldarg_0 &&
+                ReferenceEquals(At(exitState, 0x0086).Operand, release) &&
+                ReferenceEquals(At(exitState, 0x016a).Operand, release),
+                "Unexpected launcher resume points.");
         Before(exitState, At(exitState, 0x0080), I(Call, stopping), I(Brtrue, release));
         Before(exitState, At(exitState, 0x0164), I(Call, stopping), I(Brtrue, release));
 
@@ -138,7 +158,7 @@ public static class NgInternalPatch
                I(Ldc_I4_0), I(Stloc, result), I(Leave, complete));
     }
 
-    private static void PatchDisconnect(ModuleDefinition product)
+    private static void PatchDisconnect(ModuleDefinition product, MethodDefinition stopping, bool shutdownOnly)
     {
         var client = product.GetType("HXN.IPC.IpcClient");
         var disconnect = Method(client, "Disconnect");
@@ -150,7 +170,12 @@ public static class NgInternalPatch
         var start = I(Ldarg_0);
         var alreadyClosed = I(Pop);
         var done = I(Ret);
-        Append(tolerant, start, I(Ldarg_1), I(Callvirt, socketMethod), I(Leave, done), alreadyClosed, I(Leave, done), done);
+        var handled = I(Leave, done);
+        Append(tolerant, start, I(Ldarg_1), I(Callvirt, socketMethod), I(Leave, done), alreadyClosed);
+        // The 3.3.1 fix preserves normal disconnect errors while the app is running.
+        if (shutdownOnly)
+            Append(tolerant, I(Call, stopping), I(Brtrue, handled), I(Rethrow));
+        Append(tolerant, handled, done);
         tolerant.Body.ExceptionHandlers.Add(new ExceptionHandler(ExceptionHandlerType.Catch) {
             CatchType = new TypeReference("NetMQ", "EndpointNotFoundException", product, socketMethod.DeclaringType.Scope),
             TryStart = start, TryEnd = alreadyClosed, HandlerStart = alreadyClosed, HandlerEnd = done
@@ -259,18 +284,19 @@ public static class NgInternalPatch
             I(Call, actionGet), I(Ldc_I4_0), I(Ldloca, error), I(Call, errorGet), I(Call, onReply));
     }
 
-    private static void ImportHelpers(ModuleDefinition donor, ModuleDefinition target)
+    private static void ImportHelpers(ModuleDefinition donor, ModuleDefinition target, bool patchBinding)
     {
         var types = new Dictionary<TypeDefinition, TypeDefinition>();
         var fields = new Dictionary<FieldDefinition, FieldDefinition>();
         var methods = new Dictionary<MethodDefinition, MethodDefinition>();
         foreach (var source in donor.Types.Where(t => t.Namespace == Prefix.TrimEnd('.')))
         {
+            if (!patchBinding && source.Name == "BindingRetry") continue;
             var copy = new TypeDefinition(source.Namespace, source.Name, source.Attributes, target.TypeSystem.Object);
             target.Types.Add(copy);
             types.Add(source, copy);
         }
-        Require(types.Count == 2, "Unexpected helper assembly contents.");
+        Require(types.Count == (patchBinding ? 2 : 1), "Unexpected helper assembly contents.");
         TypeReference MapType(TypeReference t) =>
             t is TypeDefinition d && types.TryGetValue(d, out var mapped) ? mapped : target.ImportReference(t);
         foreach (var pair in types)
